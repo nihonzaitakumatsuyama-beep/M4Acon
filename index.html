@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>M4A Audio Merger</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f8f9fa;
+            font-family: 'Roboto', sans-serif;
+        }
+        .file-card {
+            transition: all 0.2s ease;
+        }
+        .file-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        .drop-zone {
+            border: 2px dashed #cbd5e1;
+            transition: all 0.3s ease;
+        }
+        .drop-zone.active {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        .loading-spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: #3b82f6;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-2xl mx-auto">
+        <!-- ヘッダー -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
+                <span class="material-icons text-blue-600 text-4xl">audio_file</span>
+                M4A結合ツール
+            </h1>
+            <p class="text-gray-600 mt-2 text-sm md:text-base">複数のM4Aファイルを選択して1つのファイルにまとめます</p>
+        </header>
+
+        <!-- メインコンテンツ -->
+        <main class="bg-white rounded-2xl shadow-sm p-6 border border-gray-100">
+            
+            <!-- ファイル選択エリア -->
+            <div id="drop-zone" class="drop-zone rounded-xl p-8 text-center mb-6 cursor-pointer hover:bg-gray-50">
+                <input type="file" id="file-input" multiple accept=".m4a,audio/*" class="hidden">
+                <span class="material-icons text-gray-400 text-5xl mb-2">cloud_upload</span>
+                <p class="text-gray-700 font-medium">ファイルをドラッグ＆ドロップ</p>
+                <p class="text-gray-400 text-sm mt-1">または、ここをタップしてファイルを選択</p>
+            </div>
+
+            <!-- ファイルリスト -->
+            <div id="file-list" class="space-y-3 mb-6">
+                <!-- ここにファイルが追加されます -->
+            </div>
+
+            <!-- アクションボタン -->
+            <div id="actions" class="hidden space-y-4">
+                <div class="flex items-center justify-between text-sm text-gray-500 px-2">
+                    <span id="total-count">0個のファイル</span>
+                    <button id="clear-all" class="text-red-500 hover:underline flex items-center gap-1">
+                        <span class="material-icons text-sm">delete_sweep</span>
+                        すべて削除
+                    </button>
+                </div>
+                
+                <button id="merge-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95">
+                    <span class="material-icons">library_music</span>
+                    ファイルを結合して保存
+                </button>
+            </div>
+
+            <!-- ローディング/進捗表示 -->
+            <div id="processing" class="hidden flex-col items-center justify-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-700 font-medium" id="status-text">処理中...</p>
+                <p class="text-gray-400 text-sm mt-2">※ファイル数やサイズにより時間がかかる場合があります</p>
+            </div>
+
+            <!-- 空の状態のメッセージ -->
+            <div id="empty-state" class="text-center py-10">
+                <p class="text-gray-400 italic font-light">ファイルが選択されていません</p>
+            </div>
+        </main>
+
+        <!-- 注意事項 -->
+        <footer class="mt-8 text-xs text-gray-400 text-center leading-relaxed">
+            このツールはブラウザ内で処理を行うため、ファイルがサーバーに送信されることはありません。<br>
+            出力ファイルは .wav 形式（高音質）で保存されます。
+        </footer>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('file-input');
+        const dropZone = document.getElementById('drop-zone');
+        const fileListContainer = document.getElementById('file-list');
+        const mergeBtn = document.getElementById('merge-btn');
+        const actionsArea = document.getElementById('actions');
+        const emptyState = document.getElementById('empty-state');
+        const processingArea = document.getElementById('processing');
+        const statusText = document.getElementById('status-text');
+        const totalCountSpan = document.getElementById('total-count');
+        const clearAllBtn = document.getElementById('clear-all');
+
+        let audioFiles = [];
+
+        // イベントリスナー
+        dropZone.onclick = () => fileInput.click();
+        fileInput.onchange = handleFileSelect;
+        clearAllBtn.onclick = clearAll;
+        mergeBtn.onclick = mergeAudioFiles;
+
+        // ドラッグ＆ドロップ処理
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('active'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('active'), false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFiles(files);
+        });
+
+        function handleFileSelect(e) {
+            handleFiles(e.target.files);
+        }
+
+        function handleFiles(files) {
+            const validFiles = Array.from(files).filter(file => file.type.startsWith('audio/') || file.name.endsWith('.m4a'));
+            
+            if (validFiles.length === 0) return;
+
+            validFiles.forEach(file => {
+                audioFiles.push({
+                    id: crypto.randomUUID(),
+                    file: file,
+                    name: file.name,
+                    size: (file.size / (1024 * 1024)).toFixed(2) + ' MB'
+                });
+            });
+
+            renderList();
+        }
+
+        function removeFile(id) {
+            audioFiles = audioFiles.filter(f => f.id !== id);
+            renderList();
+        }
+
+        function clearAll() {
+            audioFiles = [];
+            renderList();
+        }
+
+        function renderList() {
+            fileListContainer.innerHTML = '';
+            
+            if (audioFiles.length === 0) {
+                emptyState.style.display = 'block';
+                actionsArea.classList.add('hidden');
+                return;
+            }
+
+            emptyState.style.display = 'none';
+            actionsArea.classList.remove('hidden');
+            totalCountSpan.textContent = `${audioFiles.length}個のファイル`;
+
+            audioFiles.forEach((item, index) => {
+                const div = document.createElement('div');
+                div.className = 'file-card bg-gray-50 rounded-xl p-4 flex items-center gap-3 border border-gray-200';
+                div.innerHTML = `
+                    <div class="bg-blue-100 text-blue-600 rounded-lg p-2 flex items-center justify-center">
+                        <span class="material-icons text-xl">music_note</span>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-gray-800 truncate">${item.name}</p>
+                        <p class="text-xs text-gray-500">${item.size}</p>
+                    </div>
+                    <div class="flex gap-1">
+                        <button onclick="moveItem(${index}, -1)" class="p-1 text-gray-400 hover:text-gray-600 ${index === 0 ? 'invisible' : ''}">
+                            <span class="material-icons">arrow_upward</span>
+                        </button>
+                        <button onclick="moveItem(${index}, 1)" class="p-1 text-gray-400 hover:text-gray-600 ${index === audioFiles.length - 1 ? 'invisible' : ''}">
+                            <span class="material-icons">arrow_downward</span>
+                        </button>
+                        <button onclick="removeFile('${item.id}')" class="p-1 text-red-400 hover:text-red-600">
+                            <span class="material-icons">close</span>
+                        </button>
+                    </div>
+                `;
+                fileListContainer.appendChild(div);
+            });
+        }
+
+        window.moveItem = (index, direction) => {
+            const newIndex = index + direction;
+            if (newIndex < 0 || newIndex >= audioFiles.length) return;
+            const element = audioFiles.splice(index, 1)[0];
+            audioFiles.splice(newIndex, 0, element);
+            renderList();
+        };
+
+        // 音声結合処理
+        async function mergeAudioFiles() {
+            if (audioFiles.length < 2) {
+                showMessage("結合するには2つ以上のファイルが必要です");
+                return;
+            }
+
+            actionsArea.classList.add('hidden');
+            fileListContainer.classList.add('hidden');
+            dropZone.classList.add('hidden');
+            processingArea.classList.remove('hidden');
+            statusText.textContent = "音声をデコード中...";
+
+            try {
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const buffers = [];
+
+                for (let i = 0; i < audioFiles.length; i++) {
+                    statusText.textContent = `ファイルを読み込み中 (${i + 1}/${audioFiles.length})...`;
+                    const arrayBuffer = await audioFiles[i].file.arrayBuffer();
+                    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                    buffers.push(audioBuffer);
+                }
+
+                statusText.textContent = "データを結合中...";
+                const totalLength = buffers.reduce((acc, buf) => acc + buf.length, 0);
+                const finalBuffer = audioContext.createBuffer(
+                    buffers[0].numberOfChannels,
+                    totalLength,
+                    buffers[0].sampleRate
+                );
+
+                for (let channel = 0; channel < finalBuffer.numberOfChannels; channel++) {
+                    let offset = 0;
+                    const channelData = finalBuffer.getChannelData(channel);
+                    for (const buffer of buffers) {
+                        channelData.set(buffer.getChannelData(channel), offset);
+                        offset += buffer.length;
+                    }
+                }
+
+                statusText.textContent = "WAVファイルを作成中...";
+                const wavBlob = bufferToWav(finalBuffer);
+                
+                // ダウンロード実行
+                const url = URL.createObjectURL(wavBlob);
+                const a = document.createElement('a');
+                a.style.display = 'none';
+                a.href = url;
+                a.download = `merged_audio_${Date.now()}.wav`;
+                document.body.appendChild(a);
+                a.click();
+                URL.revokeObjectURL(url);
+
+                statusText.textContent = "完了しました！";
+                setTimeout(() => resetUI(), 2000);
+
+            } catch (error) {
+                console.error(error);
+                statusText.textContent = "エラーが発生しました";
+                setTimeout(() => resetUI(), 3000);
+            }
+        }
+
+        function resetUI() {
+            processingArea.classList.add('hidden');
+            fileListContainer.classList.remove('hidden');
+            dropZone.classList.remove('hidden');
+            renderList();
+        }
+
+        function showMessage(msg) {
+            // シンプルなトースト風通知（ブラウザ標準は避ける）
+            const toast = document.createElement('div');
+            toast.className = 'fixed bottom-10 left-1/2 -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-full shadow-2xl text-sm z-50';
+            toast.textContent = msg;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        // AudioBufferをWAV Blobに変換するヘルパー
+        function bufferToWav(abuffer) {
+            const numOfChan = abuffer.numberOfChannels;
+            const length = abuffer.length * numOfChan * 2 + 44;
+            const buffer = new ArrayBuffer(length);
+            const view = new DataView(buffer);
+            const channels = [];
+            let i, sample, offset = 0, pos = 0;
+
+            // RIFFヘッダー
+            setUint32(0x46464952);                         // "RIFF"
+            setUint32(length - 8);                         // ファイルサイズ - 8
+            setUint32(0x45564157);                         // "WAVE"
+
+            // fmt チャンク
+            setUint32(0x20746d66);                         // "fmt "
+            setUint32(16);                                 // 長さ
+            setUint16(1);                                  // PCM
+            setUint16(numOfChan);
+            setUint32(abuffer.sampleRate);
+            setUint32(abuffer.sampleRate * 2 * numOfChan); // byte rate
+            setUint16(numOfChan * 2);                      // block align
+            setUint16(16);                                 // bits per sample
+
+            // data チャンク
+            setUint32(0x61746164);                         // "data"
+            setUint32(length - pos - 4);                   // チャンクサイズ
+
+            // チャンネルデータを取得
+            for (i = 0; i < abuffer.numberOfChannels; i++) {
+                channels.push(abuffer.getChannelData(i));
+            }
+
+            while (pos < length) {
+                for (i = 0; i < numOfChan; i++) {
+                    sample = Math.max(-1, Math.min(1, channels[i][offset]));
+                    sample = (sample < 0 ? sample * 0x8000 : sample * 0x7FFF);
+                    view.setInt16(pos, sample, true);
+                    pos += 2;
+                }
+                offset++;
+            }
+
+            return new Blob([buffer], { type: "audio/wav" });
+
+            function setUint16(data) {
+                view.setUint16(pos, data, true);
+                pos += 2;
+            }
+
+            function setUint32(data) {
+                view.setUint32(pos, data, true);
+                pos += 4;
+            }
+        }
+    </script>
+</body>
+</html>
